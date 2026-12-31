@@ -133,8 +133,9 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
-import org.telegram.messenger.NadavGhost;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NadavDriveCheck;
+import org.telegram.messenger.NadavGhost;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.RichMessageLayout;
@@ -1436,6 +1437,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private boolean checkFileLoad;
     private boolean wasAllChats;
     MessageObject currentMessageObject;
+    // NadavTelegram: identity of the message we already registered a Drive-check callback for
+    private long driveCheckDialogId;
+    private int driveCheckMessageId;
     private MessageObject messageObjectToSet;
     private MessageObject.GroupedMessages groupedMessagesToSet;
     private boolean topNearToSet;
@@ -16627,6 +16631,46 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 deletedMark.setSpan(new BackgroundColorSpan(0xFFE53935), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 deletedMark.setSpan(new ForegroundColorSpan(0xFFFFFFFF), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 currentTimeString = TextUtils.concat(deletedMark, currentTimeString);
+            }
+        } catch (Throwable ignored) {
+        }
+        // NadavTelegram: tiny Drive-link label next to the time, like the
+        // deleted mark above. measureTime runs on every bind, so this also
+        // triggers the (cached, rate-limited) background check; nothing is
+        // shown while the result is unknown/checking.
+        try {
+            if (currentMessageObject != null) {
+                Runnable onDriveResult = null;
+                final long dialogId = currentMessageObject.getDialogId();
+                final int messageId = currentMessageObject.getId();
+                if (dialogId != driveCheckDialogId || messageId != driveCheckMessageId) {
+                    driveCheckDialogId = dialogId;
+                    driveCheckMessageId = messageId;
+                    onDriveResult = () -> {
+                        try {
+                            if (currentMessageObject != null
+                                    && currentMessageObject.getDialogId() == dialogId
+                                    && currentMessageObject.getId() == messageId) {
+                                // allow re-registering for a retry if still unknown
+                                driveCheckDialogId = 0;
+                                driveCheckMessageId = 0;
+                                requestLayout();
+                                invalidate();
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    };
+                }
+                int driveResult = NadavDriveCheck.labelFor(currentMessageObject, onDriveResult);
+                if (driveResult == NadavDriveCheck.DELETED || driveResult == NadavDriveCheck.ACCESS) {
+                    boolean deleted = driveResult == NadavDriveCheck.DELETED;
+                    SpannableStringBuilder driveMark = new SpannableStringBuilder(deleted ? " מחוק " : " גישה ");
+                    driveMark.setSpan(new BackgroundColorSpan(deleted ? 0xFFE53935 : 0xFFFFD54F),
+                            0, driveMark.length() - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    driveMark.setSpan(new ForegroundColorSpan(deleted ? 0xFFFFFFFF : 0xFF000000),
+                            0, driveMark.length() - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    currentTimeString = TextUtils.concat(driveMark, currentTimeString);
+                }
             }
         } catch (Throwable ignored) {
         }
