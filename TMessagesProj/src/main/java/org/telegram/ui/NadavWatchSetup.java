@@ -3,7 +3,7 @@ package org.telegram.ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.text.InputType;
-import android.util.LongSparseIntArray;
+import org.telegram.messenger.support.LongSparseIntArray;
 import android.widget.EditText;
 import android.widget.Toast;
 
