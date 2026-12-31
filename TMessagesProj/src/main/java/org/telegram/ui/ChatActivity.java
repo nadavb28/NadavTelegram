@@ -35388,6 +35388,316 @@ public class ChatActivity extends BaseFragment implements
         MediaController.saveFile(path, getParentActivity(), messageObject.isVideo() ? 1 : 0, null, null);
     }
 
+
+    // NadavTelegram: original OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC body, extracted so the
+    // rename/details flow can run it after confirmation. customName may be null.
+    // Rename is honored for documents/music (MediaController.saveFilesFromMessages) and
+    // for the video/photo/gif branch (MediaController.saveFile fileName). Poll attachments
+    // and live photos keep their generated names.
+    private void nadavDoSaveToDownloads(final MessageObject sel, final MessageObject.GroupedMessages group, final String customName) {
+        if (Build.VERSION.SDK_INT >= 23 && (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && getParentActivity().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            getParentActivity().requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4);
+            selectedObject = null;
+            selectedObjectGroup = null;
+            selectedObjectToEditCaption = null;
+            return;
+        }
+        boolean isMusic = sel.isMusic();
+        boolean isDocument = sel.isDocument();
+
+        if (sel.isPoll()) {
+            final TLRPC.Message omsg = sel.messageOwner;
+            TLRPC.TL_messageMediaPoll mediaPoll = (TLRPC.TL_messageMediaPoll) omsg.media;
+
+            final ArrayList<MessageObject> messageObjects = new ArrayList<>();
+            final TLRPC.MessageMedia mediaPollDescription = PollAttachedMediaPack.getMedia(mediaPoll, PollAttachedMediaPack.INDEX_DESCRIPTION);
+            final TLRPC.MessageMedia mediaPollExplanation = PollAttachedMediaPack.getMedia(mediaPoll, PollAttachedMediaPack.INDEX_EXPLANATION);
+
+            if (mediaPollDescription != null && mediaPollDescription.document != null && !MessageObject.isVideoDocument(mediaPollDescription.document)) {
+                TLRPC.TL_message msg = copy(omsg);
+                msg.media = mediaPollDescription;
+                msg.attachPath = PollAttachedMediaPack.getAttachPath(omsg, PollAttachedMediaPack.INDEX_DESCRIPTION);
+                messageObjects.add(new MessageObject(currentAccount, msg, false, true));
+                isMusic |= MessageObject.isMusicDocument(mediaPollDescription.document);
+            }
+            if (sel.expandedExplanation && mediaPollExplanation != null && mediaPollExplanation.document != null && !MessageObject.isVideoDocument(mediaPollExplanation.document)) {
+                TLRPC.TL_message msg = copy(omsg);
+                msg.media = mediaPollExplanation;
+                msg.attachPath = PollAttachedMediaPack.getAttachPath(omsg, PollAttachedMediaPack.INDEX_EXPLANATION);
+                messageObjects.add(new MessageObject(currentAccount, msg, false, true));
+                isMusic |= MessageObject.isMusicDocument(mediaPollExplanation.document);
+            }
+
+            final boolean isMusicFinal = isMusic;
+            MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+                if (getParentActivity() == null || fragmentView == null) {
+                    return;
+                }
+                if (count > 0) {
+                    BulletinFactory.of(this).createDownloadBulletin(isMusicFinal ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
+                }
+            }, customName);
+        } else if (isMusic || isDocument) {
+            ArrayList<MessageObject> messageObjects;
+            if (group != null) {
+                messageObjects = new ArrayList<>(group.messages);
+            } else {
+                messageObjects = new ArrayList<>();
+                messageObjects.add(sel);
+            }
+            final boolean isMusicFinal = isMusic;
+            MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+                if (getParentActivity() == null || fragmentView == null) {
+                    return;
+                }
+                if (count > 0) {
+                    BulletinFactory.of(this).createDownloadBulletin(isMusicFinal ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
+                }
+            }, customName);
+        } else if (sel.isLivePhoto()) {
+            final ArrayList<MessageObject> messageObjects = new ArrayList<>();
+            messageObjects.add(sel);
+            MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+                if (getParentActivity() == null || fragmentView == null) {
+                    return;
+                }
+                if (count > 0) {
+                    BulletinFactory.of(this).createDownloadBulletin(BulletinFactory.FileType.LIVEPHOTO, count, themeDelegate).show();
+                }
+            }, customName);
+        } else {
+            boolean video = sel.isVideo();
+            boolean photo = sel.isPhoto();
+            boolean gif = sel.isGif();
+            String fileName = FileLoader.getDocumentFileName(sel.getDocument());
+            if (TextUtils.isEmpty(fileName)) {
+                fileName = sel.getFileName();
+            }
+            if (!TextUtils.isEmpty(customName)) {
+                fileName = customName; // NadavTelegram
+            }
+            String path = sel.messageOwner.attachPath;
+            if (path != null && path.length() > 0) {
+                File temp = new File(path);
+                if (!temp.exists()) {
+                    path = null;
+                }
+            }
+            if (TextUtils.isEmpty(path)) {
+                File f = FileLoader.getInstance(currentAccount).getPathToMessage(sel.messageOwner);
+                if (f != null && f.exists()) {
+                    path = f.getPath();
+                }
+            }
+            if (TextUtils.isEmpty(path) && sel.cachedQuality != null && sel.cachedQuality.isCached()) {
+                File f = new File(sel.cachedQuality.uri.getPath());
+                if (f != null && f.exists()) {
+                    path = f.getPath();
+                }
+            }
+            if (TextUtils.isEmpty(path) && sel.qualityToSave != null) {
+                File f = FileLoader.getInstance(currentAccount).getPathToAttach(sel.qualityToSave, null, false, true);
+                if (f != null && f.exists()) {
+                    path = f.getPath();
+                }
+            }
+            MediaController.saveFile(path, getParentActivity(), 2, fileName, sel.getDocument() != null ? sel.getDocument().mime_type : "", uri -> {
+                if (getParentActivity() == null) {
+                    return;
+                }
+                final BulletinFactory.FileType fileType;
+                if (photo) {
+                    fileType = BulletinFactory.FileType.PHOTO_TO_DOWNLOADS;
+                } else if (video) {
+                    fileType = BulletinFactory.FileType.VIDEO_TO_DOWNLOADS;
+                } else if (gif) {
+                    fileType = BulletinFactory.FileType.GIF_TO_DOWNLOADS;
+                } else {
+                    fileType = BulletinFactory.FileType.UNKNOWN;
+                }
+                BulletinFactory.of(this).createDownloadBulletin(fileType, themeDelegate).show();
+            });
+        }
+    }
+
+    // NadavTelegram: download rename + details flow for a single message.
+    // Step 1: keep the name or type a new one. Step 2: details, then "הורדה" / "ביטול".
+    // Returns false on any failure so the caller falls back to the original save path.
+    private boolean nadavShowDownloadRenameFlow(final MessageObject sel, final MessageObject.GroupedMessages group) {
+        try {
+            if (sel == null || getParentActivity() == null) {
+                return false;
+            }
+            String originalName = null;
+            try {
+                originalName = FileLoader.getDocumentFileName(sel.getDocument());
+            } catch (Throwable ignored) {
+            }
+            if (TextUtils.isEmpty(originalName)) {
+                try {
+                    originalName = sel.getFileName();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (TextUtils.isEmpty(originalName)) {
+                originalName = sel.isVideo() ? "video.mp4" : sel.isPhoto() ? "photo.jpg" : "file";
+            }
+            final String originalNameFinal = originalName;
+
+            LinearLayout layout = new LinearLayout(getParentActivity());
+            layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8), AndroidUtilities.dp(20), AndroidUtilities.dp(8));
+
+            TextView nameView = new TextView(getParentActivity());
+            nameView.setText("שם הקובץ: " + originalNameFinal);
+            nameView.setTextSize(16);
+            layout.addView(nameView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            android.widget.RadioGroup radioGroup = new android.widget.RadioGroup(getParentActivity());
+            radioGroup.setOrientation(LinearLayout.VERTICAL);
+            android.widget.RadioButton keepButton = new android.widget.RadioButton(getParentActivity());
+            keepButton.setText("להשאיר את השם");
+            keepButton.setId(View.generateViewId());
+            android.widget.RadioButton newButton = new android.widget.RadioButton(getParentActivity());
+            newButton.setText("שם חדש");
+            newButton.setId(View.generateViewId());
+            radioGroup.addView(keepButton);
+            radioGroup.addView(newButton);
+            radioGroup.check(keepButton.getId());
+            layout.addView(radioGroup, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 0));
+
+            final EditText editText = new EditText(getParentActivity());
+            editText.setHint("שם חדש");
+            editText.setSingleLine(true);
+            editText.setVisibility(View.GONE);
+            layout.addView(editText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 0));
+
+            radioGroup.setOnCheckedChangeListener((rg, checkedId) -> {
+                try {
+                    editText.setVisibility(checkedId == newButton.getId() ? View.VISIBLE : View.GONE);
+                } catch (Throwable ignored) {
+                }
+            });
+
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+            builder.setTitle("הורדת קובץ");
+            builder.setView(layout);
+            builder.setPositiveButton("שמור", (dialog, which) -> {
+                try {
+                    String chosen = originalNameFinal;
+                    if (radioGroup.getCheckedRadioButtonId() == newButton.getId()) {
+                        String typed = editText.getText() != null ? editText.getText().toString().trim() : "";
+                        typed = typed.replace("/", "_").replace("\\", "_").replace(":", "_")
+                                .replace("*", "_").replace("?", "_").replace("\"", "_")
+                                .replace("<", "_").replace(">", "_").replace("|", "_");
+                        if (!typed.isEmpty()) {
+                            // Keep the original extension if the new name has none.
+                            int origDot = originalNameFinal.lastIndexOf('.');
+                            if (typed.lastIndexOf('.') <= 0 && origDot > 0 && origDot < originalNameFinal.length() - 1) {
+                                typed = typed + originalNameFinal.substring(origDot);
+                            }
+                            chosen = typed;
+                        }
+                    }
+                    nadavShowDownloadDetails(sel, group, chosen);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                    nadavDoSaveToDownloads(sel, group, null);
+                }
+            });
+            builder.setNegativeButton("ביטול", null);
+            showDialog(builder.create());
+            return true;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    // NadavTelegram: step 2 - file details before the actual download/save.
+    private void nadavShowDownloadDetails(final MessageObject sel, final MessageObject.GroupedMessages group, final String chosenName) {
+        try {
+            StringBuilder details = new StringBuilder();
+            details.append("שם: ").append(chosenName);
+            String mime = "";
+            long size = 0;
+            double durationSec = 0;
+            try {
+                TLRPC.Document document = sel.getDocument();
+                if (document != null) {
+                    mime = document.mime_type != null ? document.mime_type : "";
+                    size = document.size;
+                    if (document.attributes != null) {
+                        for (TLRPC.DocumentAttribute attribute : document.attributes) {
+                            if (attribute instanceof TLRPC.TL_documentAttributeVideo
+                                    || attribute instanceof TLRPC.TL_documentAttributeAudio) {
+                                durationSec = Math.max(durationSec, attribute.duration);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (TextUtils.isEmpty(mime)) {
+                try {
+                    mime = sel.getMimeType();
+                } catch (Throwable ignored) {
+                }
+            }
+            String ext = "";
+            int dot = chosenName.lastIndexOf('.');
+            if (dot > 0 && dot < chosenName.length() - 1) {
+                ext = chosenName.substring(dot + 1);
+            }
+            details.append("\nסוג: ");
+            if (!TextUtils.isEmpty(mime)) {
+                details.append(mime);
+                if (!ext.isEmpty()) {
+                    details.append(" (").append(ext).append(")");
+                }
+            } else if (!ext.isEmpty()) {
+                details.append(ext);
+            } else {
+                details.append("לא ידוע");
+            }
+            details.append("\nגודל: ");
+            details.append(size > 0 ? AndroidUtilities.formatFileSize(size) : "לא ידוע");
+            if ((sel.isVideo() || sel.isMusic() || sel.isVoice()) && durationSec > 0) {
+                long total = Math.round(durationSec);
+                long h = total / 3600;
+                long m = (total % 3600) / 60;
+                long sec = total % 60;
+                details.append("\nמשך: ");
+                if (h > 0) {
+                    details.append(h).append(":");
+                    if (m < 10) {
+                        details.append("0");
+                    }
+                }
+                details.append(m).append(":");
+                if (sec < 10) {
+                    details.append("0");
+                }
+                details.append(sec);
+            }
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+            builder.setTitle("פרטי הקובץ");
+            builder.setMessage(details.toString());
+            builder.setPositiveButton("הורדה", (dialog, which) -> {
+                try {
+                    nadavDoSaveToDownloads(sel, group, chosenName);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            });
+            builder.setNegativeButton("ביטול", null);
+            showDialog(builder.create());
+        } catch (Throwable e) {
+            FileLog.e(e);
+            nadavDoSaveToDownloads(sel, group, chosenName);
+        }
+    }
+
     private void processSelectedOption(int option) {
         if (selectedObject == null || getParentActivity() == null) {
             return;
@@ -35732,125 +36042,19 @@ public class ChatActivity extends BaseFragment implements
                 break;
             }
             case OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC: {
-                if (Build.VERSION.SDK_INT >= 23 && (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && getParentActivity().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                    getParentActivity().requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4);
-                    selectedObject = null;
-                    selectedObjectGroup = null;
-                    selectedObjectToEditCaption = null;
-                    return;
-                }
-                boolean isMusic = selectedObject.isMusic();
-                boolean isDocument = selectedObject.isDocument();
-
-                if (selectedObject.isPoll()) {
-                    final TLRPC.Message omsg = selectedObject.messageOwner;
-                    TLRPC.TL_messageMediaPoll mediaPoll = (TLRPC.TL_messageMediaPoll) omsg.media;
-
-                    final ArrayList<MessageObject> messageObjects = new ArrayList<>();
-                    final TLRPC.MessageMedia mediaPollDescription = PollAttachedMediaPack.getMedia(mediaPoll, PollAttachedMediaPack.INDEX_DESCRIPTION);
-                    final TLRPC.MessageMedia mediaPollExplanation = PollAttachedMediaPack.getMedia(mediaPoll, PollAttachedMediaPack.INDEX_EXPLANATION);
-
-                    if (mediaPollDescription != null && mediaPollDescription.document != null && !MessageObject.isVideoDocument(mediaPollDescription.document)) {
-                        TLRPC.TL_message msg = copy(omsg);
-                        msg.media = mediaPollDescription;
-                        msg.attachPath = PollAttachedMediaPack.getAttachPath(omsg, PollAttachedMediaPack.INDEX_DESCRIPTION);
-                        messageObjects.add(new MessageObject(currentAccount, msg, false, true));
-                        isMusic |= MessageObject.isMusicDocument(mediaPollDescription.document);
+                // NadavTelegram: single message (not a group, not a poll) gets the
+                // rename + details flow first; everything else saves as before.
+                final MessageObject sel = selectedObject;
+                final MessageObject.GroupedMessages group = selectedObjectGroup;
+                boolean needsPermission = Build.VERSION.SDK_INT >= 23 && (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE)
+                        && getParentActivity().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED;
+                boolean single = group == null || group.messages == null || group.messages.size() <= 1;
+                if (!needsPermission && single && sel != null && !sel.isPoll()) {
+                    if (!nadavShowDownloadRenameFlow(sel, group)) {
+                        nadavDoSaveToDownloads(sel, group, null);
                     }
-                    if (selectedObject.expandedExplanation && mediaPollExplanation != null && mediaPollExplanation.document != null && !MessageObject.isVideoDocument(mediaPollExplanation.document)) {
-                        TLRPC.TL_message msg = copy(omsg);
-                        msg.media = mediaPollExplanation;
-                        msg.attachPath = PollAttachedMediaPack.getAttachPath(omsg, PollAttachedMediaPack.INDEX_EXPLANATION);
-                        messageObjects.add(new MessageObject(currentAccount, msg, false, true));
-                        isMusic |= MessageObject.isMusicDocument(mediaPollExplanation.document);
-                    }
-
-                    final boolean isMusicFinal = isMusic;
-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
-                        if (getParentActivity() == null || fragmentView == null) {
-                            return;
-                        }
-                        if (count > 0) {
-                            BulletinFactory.of(this).createDownloadBulletin(isMusicFinal ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
-                        }
-                    });
-                } else if (isMusic || isDocument) {
-                    ArrayList<MessageObject> messageObjects;
-                    if (selectedObjectGroup != null) {
-                        messageObjects = new ArrayList<>(selectedObjectGroup.messages);
-                    } else {
-                        messageObjects = new ArrayList<>();
-                        messageObjects.add(selectedObject);
-                    }
-                    final boolean isMusicFinal = isMusic;
-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
-                        if (getParentActivity() == null || fragmentView == null) {
-                            return;
-                        }
-                        if (count > 0) {
-                            BulletinFactory.of(this).createDownloadBulletin(isMusicFinal ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
-                        }
-                    });
-                } else if (selectedObject.isLivePhoto()) {
-                    final ArrayList<MessageObject> messageObjects = new ArrayList<>();
-                    messageObjects.add(selectedObject);
-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
-                        if (getParentActivity() == null || fragmentView == null) {
-                            return;
-                        }
-                        if (count > 0) {
-                            BulletinFactory.of(this).createDownloadBulletin(BulletinFactory.FileType.LIVEPHOTO, count, themeDelegate).show();
-                        }
-                    });
                 } else {
-                    boolean video = selectedObject.isVideo();
-                    boolean photo = selectedObject.isPhoto();
-                    boolean gif = selectedObject.isGif();
-                    String fileName = FileLoader.getDocumentFileName(selectedObject.getDocument());
-                    if (TextUtils.isEmpty(fileName)) {
-                        fileName = selectedObject.getFileName();
-                    }
-                    String path = selectedObject.messageOwner.attachPath;
-                    if (path != null && path.length() > 0) {
-                        File temp = new File(path);
-                        if (!temp.exists()) {
-                            path = null;
-                        }
-                    }
-                    if (TextUtils.isEmpty(path)) {
-                        File f = FileLoader.getInstance(currentAccount).getPathToMessage(selectedObject.messageOwner);
-                        if (f != null && f.exists()) {
-                            path = f.getPath();
-                        }
-                    }
-                    if (TextUtils.isEmpty(path) && selectedObject.cachedQuality != null && selectedObject.cachedQuality.isCached()) {
-                        File f = new File(selectedObject.cachedQuality.uri.getPath());
-                        if (f != null && f.exists()) {
-                            path = f.getPath();
-                        }
-                    }
-                    if (TextUtils.isEmpty(path) && selectedObject.qualityToSave != null) {
-                        File f = FileLoader.getInstance(currentAccount).getPathToAttach(selectedObject.qualityToSave, null, false, true);
-                        if (f != null && f.exists()) {
-                            path = f.getPath();
-                        }
-                    }
-                    MediaController.saveFile(path, getParentActivity(), 2, fileName, selectedObject.getDocument() != null ? selectedObject.getDocument().mime_type : "", uri -> {
-                        if (getParentActivity() == null) {
-                            return;
-                        }
-                        final BulletinFactory.FileType fileType;
-                        if (photo) {
-                            fileType = BulletinFactory.FileType.PHOTO_TO_DOWNLOADS;
-                        } else if (video) {
-                            fileType = BulletinFactory.FileType.VIDEO_TO_DOWNLOADS;
-                        } else if (gif) {
-                            fileType = BulletinFactory.FileType.GIF_TO_DOWNLOADS;
-                        } else {
-                            fileType = BulletinFactory.FileType.UNKNOWN;
-                        }
-                        BulletinFactory.of(this).createDownloadBulletin(fileType, themeDelegate).show();
-                    });
+                    nadavDoSaveToDownloads(sel, group, null);
                 }
                 break;
             }

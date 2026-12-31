@@ -5129,9 +5129,15 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         private CountDownLatch waitingForFile;
         private MessagesStorage.IntCallback onFinishRunnable;
         private boolean isMusic;
+        private String customName; // NadavTelegram
         private final AtomicBoolean exportCancelled = new AtomicBoolean();
 
         public MediaLoader(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messages, MessagesStorage.IntCallback onFinish) {
+            this(context, accountInstance, messages, onFinish, null);
+        }
+
+        public MediaLoader(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messages, MessagesStorage.IntCallback onFinish, String customName) {
+            this.customName = customName;
             currentAccount = accountInstance;
             messageObjects = messages;
             onFinishRunnable = onFinish;
@@ -5190,6 +5196,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                 path = null;
                             }
                             String name = FileLoader.getDocumentFileName(document);
+                            if (!TextUtils.isEmpty(customName) && messageObjects.size() == 1) {
+                                name = customName; // NadavTelegram
+                            }
                             if (path != null && path.length() > 0) {
                                 File temp = new File(path);
                                 if (!temp.exists()) {
@@ -5256,6 +5265,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                 document = message.qualityToSave;
                             }
                             String name = FileLoader.getDocumentFileName(document);
+                            if (!TextUtils.isEmpty(customName) && messageObjects.size() == 1) {
+                                name = customName; // NadavTelegram
+                            }
                             File destFile = new File(dir, name);
                             if (destFile.exists()) {
                                 int idx = name.lastIndexOf('.');
@@ -5582,10 +5594,16 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public static void saveFilesFromMessages(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messageObjects, final MessagesStorage.IntCallback onSaved) {
+        saveFilesFromMessages(context, accountInstance, messageObjects, onSaved, null);
+    }
+
+    // NadavTelegram: customName (when non-empty and a single message) becomes the saved
+    // file name / DISPLAY_NAME instead of the document's original name.
+    public static void saveFilesFromMessages(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messageObjects, final MessagesStorage.IntCallback onSaved, String customName) {
         if (messageObjects == null || messageObjects.isEmpty()) {
             return;
         }
-        new MediaLoader(context, accountInstance, messageObjects, onSaved).start();
+        new MediaLoader(context, accountInstance, messageObjects, onSaved, customName).start();
     }
 
     public static void saveFile(String fullPath, Context context, final int type, final String name, final String mime) {
@@ -5644,7 +5662,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     Uri uri;
                     boolean result = true;
                     if (Build.VERSION.SDK_INT >= 29) {
-                        uri = saveFileInternal(type, sourceFile, null);
+                        uri = saveFileInternal(type, sourceFile, TextUtils.isEmpty(name) ? null : name); // NadavTelegram: honor fileName
                         result = uri != null;
                     } else {
                         File destFile;
