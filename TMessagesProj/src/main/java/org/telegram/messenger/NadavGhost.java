@@ -46,7 +46,20 @@ public final class NadavGhost {
     }
 
     public static boolean hideOnline(int account) {
-        return get(account, KEY_ONLINE);
+        // Hiding last-seen must also stop online pings, otherwise the server
+        // still broadcasts "online" and the toggle appears broken.
+        return get(account, KEY_ONLINE) || get(account, KEY_LAST_SEEN);
+    }
+
+    /** Immediately tell the server we are offline (used when ghost is enabled). */
+    public static void sendOfflineNow(int account) {
+        try {
+            org.telegram.tlgen.TLMethod_account_updateStatus req =
+                    new org.telegram.tlgen.TLMethod_account_updateStatus();
+            req.offline = true;
+            ConnectionsManager.getInstance(account).sendRequest(req, null);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static boolean hideTyping(int account) {
@@ -65,7 +78,10 @@ public final class NadavGhost {
      */
     public static void applyPrivacy(int account) {
         try {
-            setPrivacy(account, TLGen_InputPrivacyKey.inputPrivacyKeyStatusTimestamp, get(account, KEY_LAST_SEEN));
+            setPrivacy(account, TLGen_InputPrivacyKey.inputPrivacyKeyStatusTimestamp, get(account, KEY_LAST_SEEN) || get(account, KEY_ONLINE));
+            if (hideOnline(account)) {
+                sendOfflineNow(account);
+            }
             setPrivacy(account, TLGen_InputPrivacyKey.inputPrivacyKeyPhoneNumber, get(account, KEY_PHONE));
         } catch (Throwable ignored) {
         }

@@ -12698,6 +12698,9 @@ public class MessagesController extends BaseController implements NotificationCe
         long dialogId = messageObject.getDialogId();
         getMessagesStorage().markMessagesContentAsRead(dialogId, arrayList, 0, 0);
         getNotificationCenter().postNotificationName(NotificationCenter.messagesReadContent, dialogId, arrayList);
+        if (NadavGhost.hideReadReceipts(currentAccount)) {
+            return; // NadavTelegram ghost: no played/read-content receipts
+        }
         if (messageObject.getId() < 0) {
             markMessageAsRead(messageObject.getDialogId(), messageObject.messageOwner.random_id, Integer.MIN_VALUE);
         } else {
@@ -12726,6 +12729,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void markMentionMessageAsRead(int mid, long channelId, long did) {
         getMessagesStorage().markMentionMessageAsRead(-channelId, mid, did);
+        if (NadavGhost.hideReadReceipts(currentAccount)) {
+            return;
+        }
         if (channelId != 0) {
             TLMethod_channels_readMessageContents req = new TLMethod_channels_readMessageContents();
             req.channel = getInputChannel(channelId);
@@ -20034,6 +20040,10 @@ public class MessagesController extends BaseController implements NotificationCe
             topicsController.markAllReactionsAsRead(-dialogId, topicId);
         }
         getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, 0);
+        if (NadavGhost.hideReadReceipts(currentAccount)) {
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
+            return;
+        }
         TLMethod_messages_readReactions req = new TLMethod_messages_readReactions();
         req.peer = getInputPeer(dialogId);
 
@@ -20065,6 +20075,10 @@ public class MessagesController extends BaseController implements NotificationCe
             topicsController.markAllPollVotesAsRead(-dialogId, topicId);
         }
         getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, 0);
+        if (NadavGhost.hideReadReceipts(currentAccount)) {
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
+            return;
+        }
         TLMethod_messages_readPollVotes req = new TLMethod_messages_readPollVotes();
         req.peer = getInputPeer(dialogId);
 

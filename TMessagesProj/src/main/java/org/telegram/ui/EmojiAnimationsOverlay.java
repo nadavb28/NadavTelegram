@@ -24,6 +24,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NadavGhost;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -909,6 +910,10 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
         }
         interaction.interaction.data = jsonObject.toString();
 
+        if (NadavGhost.hideTyping(currentAccount)) {
+            clearSendingInfo();
+            return;
+        }
         TLMethod_messages_setTyping req = new TLMethod_messages_setTyping();
         if (threadMsgId != 0) {
             req.top_msg_id = (int) threadMsgId;
