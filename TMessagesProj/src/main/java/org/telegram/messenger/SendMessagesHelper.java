@@ -10189,6 +10189,18 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             return;
         }
         Utilities.globalQueue.postRunnable(() -> {
+            // NadavTelegram: auto-split a single file that exceeds the server cap.
+            // Already on a background queue (globalQueue), so splitting here does not block the UI.
+            try {
+                if (nadavTrySendSplit(accountInstance, paths, uris, caption, captionEntities, mime, dialogId, replyToMsg, replyToTopMsg, storyItem, quote, editingMessageObject, notify, scheduleDate, scheduleRepeatPeriod, inputContent, sendMessageChatArguments, effectId, invertMedia, payStars, monoForumPeerId, suggestionParams, pollSendParams)) {
+                    if (inputContent != null) {
+                        inputContent.releasePermission();
+                    }
+                    return;
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
             int error = 0;
             long[] groupId = new long[1];
             int mediaCount = 0;
@@ -10258,6 +10270,200 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             }
             handleError(error, accountInstance);
         });
+    }
+
+    // NadavTelegram: auto-split files over the server upload cap (2GB free / 4GB premium).
+    // Chunks stay safely under the cap: 1900MB free, 3900MB premium.
+    // Part file name: "<base> חלק N.<ext>.partN" - the חלק label is visible in every client,
+    // the original extension stays visible, and the trailing .partN makes the part a plain
+    // document (application/octet-stream) instead of a broken playable video.
+    // Caption of every part: original caption (or the original file name when there is no
+    // caption) followed by "חלק N מתוך M", so official apps show the part label prominently.
+    // Returns true only when this method took over the send; false means "not applicable or
+    // failed before anything was sent, use the original path".
+    private static boolean nadavTrySendSplit(AccountInstance accountInstance, ArrayList<String> paths, ArrayList<Uri> uris, String caption, ArrayList<TLRPC.MessageEntity> captionEntities, String mime, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, MessageObject editingMessageObject, boolean notify, int scheduleDate, int scheduleRepeatPeriod, InputContentInfoCompat inputContent, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams) {
+        try {
+            if (accountInstance == null || paths == null || paths.size() != 1 || (uris != null && !uris.isEmpty())
+                    || editingMessageObject != null || storyItem != null || pollSendParams != null
+                    || DialogObject.isEncryptedDialog(dialogId)) {
+                return false;
+            }
+            final String path = paths.get(0);
+            if (TextUtils.isEmpty(path)) {
+                return false;
+            }
+            final File original = new File(path);
+            if (!original.isFile() || !original.exists()) {
+                return false;
+            }
+            final long totalSize = original.length();
+            boolean premium = false;
+            try {
+                premium = accountInstance.getUserConfig().isPremium();
+            } catch (Throwable ignored) {
+            }
+            final long chunkSize = (premium ? 3900L : 1900L) * 1024L * 1024L;
+            if (totalSize <= chunkSize) {
+                return false;
+            }
+            final File cacheDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE);
+            if (cacheDir == null) {
+                return false;
+            }
+            nadavSweepStaleSplitDirs(cacheDir);
+            if (cacheDir.getUsableSpace() < totalSize + 50L * 1024L * 1024L) {
+                FileLog.d("NadavTelegram split: not enough free space, falling back");
+                return false;
+            }
+            final int partCount = (int) ((totalSize + chunkSize - 1) / chunkSize);
+            final String originalName = original.getName();
+            String base = originalName;
+            String ext = "";
+            int dot = originalName.lastIndexOf('.');
+            if (dot > 0 && dot < originalName.length() - 1) {
+                base = originalName.substring(0, dot);
+                ext = originalName.substring(dot + 1);
+            }
+            final File splitDir = new File(cacheDir, "nadav_split_" + System.currentTimeMillis());
+            if (!splitDir.mkdirs() && !splitDir.isDirectory()) {
+                return false;
+            }
+            final ArrayList<File> partFiles = new ArrayList<>();
+            boolean splitOk = false;
+            try {
+                byte[] buffer = new byte[1024 * 1024];
+                try (FileInputStream in = new FileInputStream(original)) {
+                    for (int part = 1; part <= partCount; part++) {
+                        String partName = base + " חלק " + part + (ext.isEmpty() ? "" : "." + ext) + ".part" + part;
+                        File partFile = new File(splitDir, partName);
+                        long remaining = Math.min(chunkSize, totalSize - (long) (part - 1) * chunkSize);
+                        long written = 0;
+                        try (FileOutputStream out = new FileOutputStream(partFile)) {
+                            while (written < remaining) {
+                                int toRead = (int) Math.min(buffer.length, remaining - written);
+                                int read = in.read(buffer, 0, toRead);
+                                if (read <= 0) {
+                                    throw new IOException("unexpected EOF while splitting");
+                                }
+                                out.write(buffer, 0, read);
+                                written += read;
+                            }
+                            out.flush();
+                        }
+                        if (partFile.length() != remaining) {
+                            throw new IOException("part size mismatch");
+                        }
+                        partFiles.add(partFile);
+                    }
+                }
+                splitOk = partFiles.size() == partCount;
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            if (!splitOk) {
+                // Nothing was sent yet: clean up and fall back to the original send path.
+                for (File partFile : partFiles) {
+                    try {
+                        partFile.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    splitDir.delete();
+                } catch (Throwable ignored) {
+                }
+                return false;
+            }
+            // From here on we own the send: never fall back, or parts would be duplicated.
+            for (int i = 0; i < partFiles.size(); i++) {
+                final int part = i + 1;
+                final File partFile = partFiles.get(i);
+                try {
+                    String label = "חלק " + part + " מתוך " + partCount;
+                    String partCaption;
+                    ArrayList<TLRPC.MessageEntity> partEntities = null;
+                    if (!TextUtils.isEmpty(caption)) {
+                        String trimmed = caption.length() > 900 ? caption.substring(0, 900) : caption;
+                        partCaption = trimmed + "\n" + label;
+                        partEntities = caption.length() > 900 ? null : captionEntities;
+                    } else {
+                        partCaption = originalName + " " + label;
+                    }
+                    nadavDeletePartAfterUpload(accountInstance, partFile);
+                    int error = prepareSendingDocumentInternal(accountInstance, partFile.getAbsolutePath(), partFile.getAbsolutePath(), null, mime, dialogId,
+                            part == 1 ? replyToMsg : null, replyToTopMsg, null, part == 1 ? quote : null, partEntities, null,
+                            new long[]{0}, true, partCaption, notify, scheduleDate, scheduleRepeatPeriod, new Integer[1],
+                            inputContent == null, sendMessageChatArguments, part == 1 ? effectId : 0, invertMedia, payStars,
+                            monoForumPeerId, suggestionParams, null, -1);
+                    if (error != 0) {
+                        FileLog.d("NadavTelegram split: part " + part + " failed to queue, error=" + error);
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+            return true;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    // NadavTelegram: delete a split part file shortly after its upload succeeds.
+    // On upload failure the file is kept so the user can retry the message;
+    // the stale sweep in nadavTrySendSplit removes leftovers older than 6 hours.
+    private static void nadavDeletePartAfterUpload(AccountInstance accountInstance, final File partFile) {
+        try {
+            final String partPath = partFile.getAbsolutePath();
+            final NotificationCenter.NotificationCenterDelegate[] observer = new NotificationCenter.NotificationCenterDelegate[1];
+            observer[0] = (id, account, args) -> {
+                try {
+                    if (id == NotificationCenter.fileUploaded && args != null && args.length > 0 && partPath.equals(args[0])) {
+                        accountInstance.getNotificationCenter().removeObserver(observer[0], NotificationCenter.fileUploaded);
+                        Utilities.globalQueue.postRunnable(() -> {
+                            try {
+                                partFile.delete();
+                                File parent = partFile.getParentFile();
+                                if (parent != null) {
+                                    parent.delete(); // only succeeds when the dir is empty
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }, 120000);
+                    }
+                } catch (Throwable ignored) {
+                }
+            };
+            accountInstance.getNotificationCenter().addObserver(observer[0], NotificationCenter.fileUploaded);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
+    // NadavTelegram: remove our own stale split dirs (prefix nadav_split_) older than 6 hours.
+    private static void nadavSweepStaleSplitDirs(File cacheDir) {
+        try {
+            File[] children = cacheDir.listFiles();
+            if (children == null) {
+                return;
+            }
+            long cutoff = System.currentTimeMillis() - 6L * 60L * 60L * 1000L;
+            for (File child : children) {
+                try {
+                    if (child.isDirectory() && child.getName().startsWith("nadav_split_") && child.lastModified() < cutoff) {
+                        File[] parts = child.listFiles();
+                        if (parts != null) {
+                            for (File part : parts) {
+                                part.delete();
+                            }
+                        }
+                        child.delete();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void handleError(int error, AccountInstance accountInstance) {
