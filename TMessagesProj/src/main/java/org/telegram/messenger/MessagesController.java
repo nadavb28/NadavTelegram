@@ -4665,16 +4665,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isChatNoForwards(TLGen_Chat chat) {
-        if (chat == null) {
-            return false;
-        }
-        if (chat.migrated_to != null) {
-            TLGen_Chat migratedTo = getChat(chat.migrated_to.channel_id);
-            if (migratedTo != null) {
-                return migratedTo.noforwards;
-            }
-        }
-        return chat.noforwards;
+        return false; // NadavTelegram: allow copy/forward from protected chats
     }
 
     public boolean isChatNoForwards(long chatId) {
@@ -4694,7 +4685,7 @@ public class MessagesController extends BaseController implements NotificationCe
             return false;
         }
 
-        return userFull.noforwards_peer_enabled || userFull.noforwards_my_enabled;
+        return false; // NadavTelegram: allow copy/forward from protected chats
     }
 
     public TLGen_User getUser(Long id) {
@@ -15761,6 +15752,12 @@ public class MessagesController extends BaseController implements NotificationCe
                     ArrayList<TLGen_Dialog> dialogs = getDialogs(folderId);
 
                     int pinnedNum = firstIsFolder ? 1 : 0;
+                    // NadavTelegram: keep locally pinned dialogs the server does not know about
+                    java.util.HashSet<Long> serverPinnedIds = new java.util.HashSet<>();
+                    for (int a = 0; a < newPinnedDialogs.size(); a++) {
+                        serverPinnedIds.add(newPinnedDialogs.get(a).id);
+                    }
+                    ArrayList<Long> localPinnedIds = new ArrayList<>();
                     for (int a = 0; a < dialogs.size(); a++) {
                         TLGen_Dialog dialog = dialogs.get(a);
                         if (dialog instanceof TLGen_Dialog_dialogFolder) {
@@ -15782,6 +15779,12 @@ public class MessagesController extends BaseController implements NotificationCe
                             continue;
                         }
                         maxPinnedNum = Math.max(dialog.pinnedNum, maxPinnedNum);
+                        if (!serverPinnedIds.contains(dialog.id)) {
+                            // NadavTelegram: local-only pin, keep it
+                            localPinnedIds.add(dialog.id);
+                            pinnedNum++;
+                            continue;
+                        }
                         dialog.pinned = false;
                         dialog.pinnedNum = 0;
                         changed = true;
@@ -15843,6 +15846,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         sortDialogs(null);
                         getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
                     }
+                    pinnedDialogs.addAll(localPinnedIds); // NadavTelegram: keep local pins in DB
                     getMessagesStorage().unpinAllDialogsExceptNew(pinnedDialogs, folderId);
                     getMessagesStorage().putDialogs(toCache, 1);
                     getUserConfig().setPinnedDialogsLoaded(folderId, true);

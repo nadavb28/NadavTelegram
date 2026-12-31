@@ -8712,18 +8712,18 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             int maxPinnedCount;
             if (containsFilter && filter != null) {
-                maxPinnedCount = 100 - filter.alwaysShow.size();
+                maxPinnedCount = 10000; // NadavTelegram: unlimited pins
             } else if (folderId != 0 || filter != null) {
                 if (getUserConfig().isPremium()) {
-                    maxPinnedCount = getMessagesController().maxFolderPinnedDialogsCountPremium;
+                    maxPinnedCount = 10000; // NadavTelegram: unlimited pins
                 } else {
-                    maxPinnedCount = getMessagesController().maxFolderPinnedDialogsCountDefault;
+                    maxPinnedCount = 10000; // NadavTelegram: unlimited pins
                 }
             } else {
                 if (getUserConfig().isPremium()) {
-                    maxPinnedCount = getMessagesController().config.maxPinnedDialogsCountPremium.get();
+                    maxPinnedCount = 10000; // NadavTelegram: unlimited pins
                 } else {
-                    maxPinnedCount = getMessagesController().config.maxPinnedDialogsCountDefault.get();
+                    maxPinnedCount = 10000; // NadavTelegram: unlimited pins
                 }
             }
             hasPinAction[0] = !(newPinnedSecretCount + pinnedSecretCount > maxPinnedCount || newPinnedCount + pinnedCount - alreadyAdded > maxPinnedCount);
@@ -9393,15 +9393,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             int maxPinnedCount;
             if (containsFilter) {
-                maxPinnedCount = 100 - filter.alwaysShow.size();
+                maxPinnedCount = 10000; // NadavTelegram: unlimited pins
             } else if (folderId != 0 || filter != null) {
                 if (UserConfig.getInstance(currentAccount).isPremium()) {
-                    maxPinnedCount = getMessagesController().maxFolderPinnedDialogsCountPremium;
+                    maxPinnedCount = 10000; // NadavTelegram: unlimited pins
                 } else {
-                    maxPinnedCount = getMessagesController().maxFolderPinnedDialogsCountDefault;
+                    maxPinnedCount = 10000; // NadavTelegram: unlimited pins
                 }
             } else {
-                maxPinnedCount = getUserConfig().isPremium() ? getMessagesController().config.dialogFiltersPinnedLimitPremium.get() : getMessagesController().config.dialogFiltersPinnedLimitDefault.get();
+                maxPinnedCount = 10000; // NadavTelegram: unlimited pins
             }
             if (newPinnedSecretCount + pinnedSecretCount > maxPinnedCount || newPinnedCount + pinnedCount - alreadyAdded > maxPinnedCount) {
                 if (folderId != 0 || filter != null) {
