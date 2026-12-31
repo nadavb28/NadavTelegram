@@ -182,6 +182,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessageSuggestionParams;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.NadavBackgroundVideoService;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SecureDocument;
@@ -11020,6 +11021,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private void releasePlayer(boolean onClose) {
+        // NadavTelegram: player going away (close / swipe to another item)
+        // must also drop the background-playback service and notification.
+        try {
+            NadavBackgroundVideoService.stopIf(videoPlayer);
+        } catch (Throwable ignored) {
+        }
         playerCaptionsQualityUri = null;
         AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
         if (playerCaptions != null) {
@@ -18951,6 +18958,23 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     public void onResume() {
         redraw(0); //workaround for camera bug
+        // NadavTelegram: back in the foreground after background playback:
+        // drop the foreground service/notification, re-attach the surface
+        // detached in onStop and resync the play/pause UI state (the user may
+        // have paused/stopped from the notification).
+        try {
+            if (videoPlayer != null && NadavBackgroundVideoService.isActiveFor(videoPlayer)) {
+                NadavBackgroundVideoService.stopServiceOnly();
+                if (usedSurfaceView && videoSurfaceView != null) {
+                    videoPlayer.setSurfaceView(videoSurfaceView);
+                } else if (videoTextureView != null) {
+                    videoPlayer.setTextureView(videoTextureView);
+                }
+                isPlaying = videoPlayer.isPlaying();
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
         if (videoPlayer != null) {
             videoPlayer.seekTo(videoPlayer.getCurrentPosition() + 1);
             if (playerLooping) {
@@ -18975,6 +18999,22 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (videoPlayer != null && playerLooping) {
             videoPlayer.setLooping(allowLoopingOnPause());
         }
+        // NadavTelegram: background video playback. Start the mediaPlayback
+        // foreground service here, while the app is still foreground, so
+        // Android 12+ FGS-start restrictions don't block it; onStop then
+        // detaches the surface and lets the audio keep playing. PiP and
+        // multi-window keep their stock behaviour. If starting fails,
+        // onStop pauses exactly like stock Telegram.
+        try {
+            if (videoPlayer != null && isPlaying && !inPreview && !muteVideo
+                    && !AndroidUtilities.isInPictureInPictureMode(parentActivity)
+                    && !AndroidUtilities.isInMultiwindow
+                    && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && parentActivity != null && parentActivity.isInMultiWindowMode())) {
+                NadavBackgroundVideoService.start(videoPlayer);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     private boolean allowLoopingOnPause() {
@@ -18990,6 +19030,18 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (AndroidUtilities.isInMultiwindow || Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && parentActivity != null && parentActivity.isInMultiWindowMode()) {
             FileLog.d("PhotoViewer: onStop in multi-window mode, keep playing");
             return;
+        }
+        // NadavTelegram: a real video keeps playing (audio) in the background
+        // under the foreground service started in onPause; only its surface
+        // is detached. WebView videos keep the stock pause behaviour.
+        try {
+            if (videoPlayer != null && isPlaying && NadavBackgroundVideoService.isActiveFor(videoPlayer)) {
+                videoPlayer.setSurfaceView(null);
+                videoPlayer.setTextureView(null);
+                return;
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
         if (videoPlayer != null ? isPlaying : photoViewerWebView != null && photoViewerWebView.isControllable() && photoViewerWebView.isPlaying()) {
             pauseVideoOrWeb();
