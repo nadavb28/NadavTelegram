@@ -629,6 +629,16 @@ public class SearchAdapterHelper {
     }
 
     protected boolean filter(TLObject obj) {
+        // NadavTelegram: Watch community/channels and sync bot hidden from chat search.
+        try {
+            if (obj instanceof TLGen_Chat) {
+                return !org.telegram.messenger.NadavWatch.isHiddenFromSearch(currentAccount, -((TLGen_Chat) obj).id);
+            }
+            if (obj instanceof TLGen_User) {
+                return !org.telegram.messenger.NadavWatch.isHiddenFromSearch(currentAccount, ((TLGen_User) obj).id);
+            }
+        } catch (Throwable ignored) {
+        }
         return true;
     }
 }

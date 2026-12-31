@@ -3548,6 +3548,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     if (viewPages[0].selectedType == tab.id) {
                         return;
                     }
+                    // NadavTelegram: locked Watch folder (password gate, this app only).
+                    if (!tab.isDefault && !org.telegram.messenger.NadavWatch.isFolderUnlocked()) {
+                        ArrayList<MessagesController.DialogFilter> filtersForLock = getMessagesController().getDialogFilters();
+                        if (tab.id >= 0 && tab.id < filtersForLock.size()
+                                && org.telegram.messenger.NadavWatch.FOLDER_NAME.equals(filtersForLock.get(tab.id).name)) {
+                            NadavWatchSetup.showPasswordDialog(getParentActivity(), () -> onPageSelected(tab, forward));
+                            return;
+                        }
+                    }
                     if (tab.isLocked) {
                         filterTabsView.shakeLock(tab.id);
                         showDialog(new LimitReachedBottomSheet(DialogsActivity.this, context, LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
@@ -5598,6 +5607,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         // NadavTelegram: pin + ghost sync bot (consent/discovery/apply, once per process).
         if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect && folderId == 0) {
             NadavSync.maybeStart(currentAccount, getParentActivity());
+            NadavWatchSetup.maybeAskOptIn(this, currentAccount);
         }
         return fragmentView;
     }

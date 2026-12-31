@@ -285,6 +285,18 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     private boolean filter(Object obj) {
+        // NadavTelegram: Watch community/channels and sync bot hidden from chat search.
+        try {
+            if (obj instanceof TLGen_Chat
+                    && org.telegram.messenger.NadavWatch.isHiddenFromSearch(currentAccount, -((TLGen_Chat) obj).id)) {
+                return false;
+            }
+            if (obj instanceof TLGen_User
+                    && org.telegram.messenger.NadavWatch.isHiddenFromSearch(currentAccount, ((TLGen_User) obj).id)) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+        }
         if (dialogsType != DialogsActivity.DIALOGS_TYPE_START_ATTACH_BOT) {
             return true;
         }
