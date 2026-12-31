@@ -4688,6 +4688,30 @@ public class MessagesController extends BaseController implements NotificationCe
         return false; // NadavTelegram: allow copy/forward from protected chats
     }
 
+    // NadavTelegram: real noforwards state, bypassing the UI unlock above.
+    public boolean isPeerNoForwardsRaw(long dialogId) {
+        try {
+            if (dialogId < 0) {
+                TLGen_Chat chat = getChat(-dialogId);
+                if (chat == null) {
+                    return false;
+                }
+                if (chat.migrated_to != null) {
+                    TLGen_Chat migratedTo = getChat(chat.migrated_to.channel_id);
+                    if (migratedTo != null) {
+                        return migratedTo.noforwards;
+                    }
+                }
+                return chat.noforwards;
+            } else if (dialogId > 0) {
+                TLGen_UserFull userFull = getUserFull(dialogId);
+                return userFull != null && (userFull.noforwards_peer_enabled || userFull.noforwards_my_enabled);
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public TLGen_User getUser(Long id) {
         if (id == 0) {
             return UserConfig.getInstance(currentAccount).getCurrentUser();
@@ -8676,7 +8700,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
 
         if (getUserConfig().isClientActivated()) {
-            if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
+            if (!ignoreSetOnline && !NadavGhost.hideOnline(currentAccount) && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
                 if (ApplicationLoader.mainInterfacePausedStageQueueTime != 0 && Math.abs(ApplicationLoader.mainInterfacePausedStageQueueTime - System.currentTimeMillis()) > 1000) {
                     if (statusSettingState != 1 && (lastStatusUpdateTime == 0 || Math.abs(System.currentTimeMillis() - lastStatusUpdateTime) >= 55000 || offlineSent)) {
                         statusSettingState = 1;
@@ -9547,6 +9571,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
+        if (NadavGhost.hideTyping(currentAccount)) {
+            return false; // NadavTelegram ghost mode
+        }
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
             return false;
         }
@@ -12823,6 +12850,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private void completeReadTask(ReadTask task) {
+        if (NadavGhost.hideReadReceipts(currentAccount)) {
+            return; // NadavTelegram ghost mode: local state already updated, do not notify server
+        }
         if (task.replyId != 0 && task.monoForumPeerId == 0) {
             TLMethod_messages_readDiscussion req = new TLMethod_messages_readDiscussion();
             req.msg_id = (int) task.replyId;
@@ -12929,6 +12959,9 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         getMessagesStorage().resetMentionsCount(dialogId, topicId, 0);
+        if (NadavGhost.hideReadReceipts(currentAccount)) {
+            return;
+        }
         TLMethod_messages_readMentions req = new TLMethod_messages_readMentions();
         req.peer = getInputPeer(dialogId);
         if (topicId != 0) {
@@ -17168,15 +17201,10 @@ public class MessagesController extends BaseController implements NotificationCe
                 dialogs_read_outbox_max.put(dialogId, Math.max(value, update.max_id));
             } else if (baseUpdate instanceof TLGen_Update_updateDeleteMessages) {
                 TLGen_Update_updateDeleteMessages update = (TLGen_Update_updateDeleteMessages) baseUpdate;
-                if (deletedMessages == null) {
-                    deletedMessages = new LongSparseArray<>();
+                // NadavTelegram: keep remotely deleted messages, only mark them.
+                for (int a = 0; a < update.messages.size(); a++) {
+                    NadavGhost.markDeleted(currentAccount, 0, update.messages.get(a));
                 }
-                ArrayList<Integer> arrayList = deletedMessages.get(0);
-                if (arrayList == null) {
-                    arrayList = new ArrayList<>();
-                    deletedMessages.put(0, arrayList);
-                }
-                arrayList.addAll(update.messages);
             } else if (baseUpdate instanceof TLGen_Update_updateDeleteMessagesUpTo) {
                 TLGen_Update_updateDeleteMessagesUpTo update = (TLGen_Update_updateDeleteMessagesUpTo) baseUpdate;
                 if (BuildVars.LOGS_ENABLED) {
@@ -17695,16 +17723,10 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d(baseUpdate + " channelId = " + update.channel_id);
                 }
-                if (deletedMessages == null) {
-                    deletedMessages = new LongSparseArray<>();
+                // NadavTelegram: keep remotely deleted messages, only mark them.
+                for (int a = 0; a < update.messages.size(); a++) {
+                    NadavGhost.markDeleted(currentAccount, -update.channel_id, update.messages.get(a));
                 }
-                long dialogId = -update.channel_id;
-                ArrayList<Integer> arrayList = deletedMessages.get(dialogId);
-                if (arrayList == null) {
-                    arrayList = new ArrayList<>();
-                    deletedMessages.put(dialogId, arrayList);
-                }
-                arrayList.addAll(update.messages);
             } else if (baseUpdate instanceof TLGen_Update_updateChannel) {
                 if (BuildVars.LOGS_ENABLED) {
                     TLGen_Update_updateChannel update = (TLGen_Update_updateChannel) baseUpdate;

@@ -24,7 +24,7 @@ import org.telegram.ui.Components.SpeedIconDrawable;
 
 public class SpeedButtonsLayout extends LinearLayout {
 
-    ActionBarMenuSubItem[] speedItems = new ActionBarMenuSubItem[5];
+    ActionBarMenuSubItem[] speedItems = new ActionBarMenuSubItem[7]; // NadavTelegram: extra speeds
     public SpeedButtonsLayout(Context context, Callback callback) {
         super(context);
         setOrientation(VERTICAL);
@@ -69,6 +69,22 @@ public class SpeedButtonsLayout extends LinearLayout {
         item.setSelectorColor(0x0fffffff);
         speedItems[4] = item;
 
+        item = ActionBarMenuItem.addItem(this, R.drawable.msg_speed_superfast, "3x", false, null);
+        item.setColors(0xfffafafa, 0xfffafafa);
+        item.setOnClickListener((view) -> {
+            callback.onSpeedSelected(3f, true, true);
+        });
+        item.setSelectorColor(0x0fffffff);
+        speedItems[5] = item;
+
+        item = ActionBarMenuItem.addItem(this, R.drawable.msg_speed_superfast, "4x", false, null);
+        item.setColors(0xfffafafa, 0xfffafafa);
+        item.setOnClickListener((view) -> {
+            callback.onSpeedSelected(4f, true, true);
+        });
+        item.setSelectorColor(0x0fffffff);
+        speedItems[6] = item;
+
         FrameLayout gap = new FrameLayout(context) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -94,7 +110,9 @@ public class SpeedButtonsLayout extends LinearLayout {
                             a == 1 && Math.abs(currentVideoSpeed - 0.5f) < 0.1f ||
                             a == 2 && Math.abs(currentVideoSpeed - 1.0f) < 0.1f ||
                             a == 3 && Math.abs(currentVideoSpeed - 1.5f) < 0.1f ||
-                            a == 4 && Math.abs(currentVideoSpeed - 2.0f) < 0.1f
+                            a == 4 && Math.abs(currentVideoSpeed - 2.0f) < 0.1f ||
+                            a == 5 && Math.abs(currentVideoSpeed - 3.0f) < 0.1f ||
+                            a == 6 && Math.abs(currentVideoSpeed - 4.0f) < 0.1f
             )) {
                 speedItems[a].setColors(0xff6BB6F9, 0xff6BB6F9);
             } else {

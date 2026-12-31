@@ -859,8 +859,8 @@ public class FileLoadOperation {
                 totalBytesCount > 0 && key == null && !encryptFile && !isPreloadVideoOperation && preloadPrefixSize == 0;
         if (useDownloadByteBudget) {
             boolean premium = UserConfig.getInstance(currentAccount).isPremium();
-            downloadConnectionsCount = premium ? ConnectionsManager.DownloadConnectionsCount : 2;
-            int byteBudget = (premium ? 16 : 2) * 1024 * 1024;
+            downloadConnectionsCount = ConnectionsManager.DownloadConnectionsCount; // NadavTelegram: premium parallelism for all
+            int byteBudget = 16 * 1024 * 1024; // NadavTelegram: premium budget for all (matches native)
             currentMaxDownloadRequests = byteBudget / currentDownloadChunkSize;
         }
     }

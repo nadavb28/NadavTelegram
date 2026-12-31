@@ -123,6 +123,7 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NadavGhost;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationsController;
@@ -501,6 +502,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private ValueAnimator contactsAlphaAnimator;
     private ViewPage[] viewPages;
     private ActionBarMenuItem passcodeItem;
+    private ActionBarMenuItem ghostItem; // NadavTelegram
     private ActionBarMenuItem downloadsItem;
     private DownloadProgressIcon downloadProgressIcon;
     private boolean downloadsItemVisible;
@@ -3193,6 +3195,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             passcodeItem = menu.addItem(1, R.drawable.outline_header_lock_24);
             passcodeItem.setContentDescription(getString(R.string.AccDescrPasscodeLock));
 
+            ghostItem = menu.addItem(77, R.drawable.ghost); // NadavTelegram ghost mode
+            ghostItem.setContentDescription("Ghost mode");
+
             downloadsItem = menu.addItem(3, new ColorDrawable(Color.TRANSPARENT));
             downloadsItem.addView(downloadProgressIcon = new DownloadProgressIcon(currentAccount, context));
             downloadsItem.setContentDescription(getString(R.string.DownloadsTabs));
@@ -3845,6 +3850,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     ((LaunchActivity) getParentActivity()).showPasscodeActivity(false, true, position[0] + passcodeItem.getMeasuredWidth() / 2, position[1] + passcodeItem.getMeasuredHeight() / 2, () -> passcodeItem.setAlpha(1.0f), () -> passcodeItem.setAlpha(0.0f));
                     getNotificationsController().showNotifications();
                     checkUi_itemPasscodeVisibility();
+                } else if (id == 77) {
+                    showNadavGhostPanel();
                 } else if (id == 3) {
                     showSearch(true, true, true);
                     fragmentSearchFieldWatcher.toggleSearch(true);
@@ -14009,6 +14016,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         checkUi_itemDownloadsVisibility();
         checkUi_itemSpeedVisibility();
         checkUi_itemPasscodeVisibility();
+        checkUi_itemGhostVisibility();
         checkUi_itemSearchVisibility();
     }
 
@@ -14039,6 +14047,58 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
         final float factor = factor0 * factor1 * factor2 * factor3;
         FragmentFloatingButton.setAnimatedVisibility(passcodeItem, factor);
+    }
+
+    private void checkUi_itemGhostVisibility() {
+        if (ghostItem == null) {
+            return;
+        }
+        final float factor1 = 1f - animatorSearchVisible.getFloatValue();
+        final float factor2 = 1f - getRightSlidingProgress();
+        final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
+        FragmentFloatingButton.setAnimatedVisibility(ghostItem, factor1 * factor2 * factor3);
+    }
+
+    // NadavTelegram: tiny ghost panel, toggles + confirm, nothing else changes.
+    private void showNadavGhostPanel() {
+        try {
+            if (getParentActivity() == null) {
+                return;
+            }
+            final int account = currentAccount;
+            LinearLayout layout = new LinearLayout(getParentActivity());
+            layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setPadding(dp(20), dp(8), dp(20), dp(8));
+            String[] labels = {"נראתה לאחרונה", "מחובר", "מספר טלפון", "מקליד"};
+            String[] keys = {NadavGhost.KEY_LAST_SEEN, NadavGhost.KEY_ONLINE, NadavGhost.KEY_PHONE, NadavGhost.KEY_TYPING};
+            android.widget.Switch[] switches = new android.widget.Switch[labels.length];
+            for (int i = 0; i < labels.length; i++) {
+                LinearLayout row = new LinearLayout(getParentActivity());
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                android.widget.Switch toggle = new android.widget.Switch(getParentActivity());
+                toggle.setChecked(NadavGhost.get(account, keys[i]));
+                switches[i] = toggle;
+                TextView label = new TextView(getParentActivity());
+                label.setText(labels[i]);
+                label.setTextSize(16);
+                row.addView(toggle);
+                row.addView(label, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 12, 0, 0, 0));
+                layout.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
+            }
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+            builder.setTitle("👻");
+            builder.setView(layout);
+            builder.setPositiveButton("אישור", (dialog, which) -> {
+                for (int i = 0; i < keys.length; i++) {
+                    NadavGhost.set(account, keys[i], switches[i].isChecked());
+                }
+                NadavGhost.applyPrivacy(account);
+            });
+            builder.setNegativeButton("ביטול", null);
+            showDialog(builder.create());
+        } catch (Throwable ignored) {
+        }
     }
 
     private void checkUi_itemDownloadsVisibility() {

@@ -63,6 +63,7 @@ import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.ReplacementSpan;
 import android.text.StaticLayout;
@@ -132,6 +133,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.NadavGhost;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -16616,6 +16618,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             } else {
                 currentTimeString = TextUtils.concat(formatString(R.string.MessageScheduledRepeatSeconds, period), ", ", currentTimeString);
             }
+        }
+        // NadavTelegram: tiny red ! next to the time for remotely deleted messages we kept.
+        try {
+            if (currentMessageObject != null && (NadavGhost.isDeletedKept(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId())
+                    || NadavGhost.isDeletedKept(currentAccount, 0, currentMessageObject.getId()))) {
+                SpannableStringBuilder deletedMark = new SpannableStringBuilder("! ");
+                deletedMark.setSpan(new BackgroundColorSpan(0xFFE53935), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                deletedMark.setSpan(new ForegroundColorSpan(0xFFFFFFFF), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                currentTimeString = TextUtils.concat(deletedMark, currentTimeString);
+            }
+        } catch (Throwable ignored) {
         }
         timeTextWidth = timeWidth = (int) Math.ceil(Theme.chat_timePaint.measureText(currentTimeString, 0, currentTimeString == null ? 0 : currentTimeString.length()));
         if (currentMessageObject.scheduled && currentMessageObject.messageOwner.date == 0x7FFFFFFE || currentMessageObject.notime) {

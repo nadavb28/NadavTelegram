@@ -1786,6 +1786,23 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
     }
 
+    private boolean isCopyableForForward(MessageObject msg) {
+        try {
+            if (msg.messageOwner.media == null
+                    || msg.messageOwner.media instanceof TLRPC.TL_messageMediaEmpty
+                    || msg.messageOwner.media instanceof TLRPC.TL_messageMediaWebPage) {
+                return msg.messageOwner.message != null;
+            }
+            return msg.messageOwner.media.photo instanceof TLRPC.TL_photo
+                    || msg.messageOwner.media.document instanceof TLRPC.TL_document
+                    || msg.messageOwner.media instanceof TLRPC.TL_messageMediaVenue
+                    || msg.messageOwner.media instanceof TLRPC.TL_messageMediaGeo
+                    || msg.messageOwner.media.phone_number != null;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     public void processForwardFromMyName(MessageObject messageObject, long did, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams) {
         if (messageObject == null) {
             return;
@@ -2245,6 +2262,34 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     ) {
         if (messages == null || messages.isEmpty()) {
             return 0;
+        }
+        // NadavTelegram: forward-as-copy from protected chats. The server
+        // rejects real forwards from noforwards peers, so re-send copyable
+        // messages as new messages (reference to the existing server file,
+        // caption preserved). Unsupported types keep the original path.
+        try {
+            ArrayList<MessageObject> remaining = null;
+            for (int a = 0; a < messages.size(); a++) {
+                MessageObject msg = messages.get(a);
+                if (msg != null && msg.messageOwner != null
+                        && getMessagesController().isPeerNoForwardsRaw(msg.getDialogId())
+                        && isCopyableForForward(msg)) {
+                    processForwardFromMyName(msg, peer, payStars, monoForumPeerId, suggestionParams);
+                    if (remaining == null) {
+                        remaining = new ArrayList<>(messages.subList(0, a));
+                    }
+                } else if (remaining != null) {
+                    remaining.add(msg);
+                }
+            }
+            if (remaining != null) {
+                if (remaining.isEmpty()) {
+                    return 1;
+                }
+                messages = remaining;
+            }
+        } catch (Throwable ignored) {
+            // fall through to the original forward path
         }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();

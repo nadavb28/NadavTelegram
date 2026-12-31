@@ -138,7 +138,7 @@ typedef struct ConnectiosManagerDelegate {
 #define MAX_GENERAL_REQUESTS 60 * 8
 #define MAX_DOWNLOAD_REQUESTS_PREMIUM 32 * 2
 #define MAX_DOWNLOAD_REQUESTS 16 * 2
-#define MAX_UPLOAD_REQUESTS 10 * 3
+#define MAX_UPLOAD_REQUESTS 10 * 6 // NadavTelegram
 #define MAX_CAPTCHA_CHECKS 5
 #define MAX_FLOOD_WAIT_TIME (14 * 24 * 60 * 60)
 #define GZIP_PACKED_CONSTRUCTOR 0x3072cfa1u
