@@ -2286,7 +2286,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 if (remaining.isEmpty()) {
                     return 1;
                 }
-                messages = remaining;
+                // Do not reassign the parameter: later lambdas capture it.
+                return sendMessage(remaining, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
             }
         } catch (Throwable ignored) {
             // fall through to the original forward path
