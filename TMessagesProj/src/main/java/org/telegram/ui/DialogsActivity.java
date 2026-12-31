@@ -124,6 +124,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NadavGhost;
+import org.telegram.messenger.NadavSync;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationsController;
@@ -5594,6 +5595,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
+        // NadavTelegram: pin + ghost sync bot (consent/discovery/apply, once per process).
+        if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect && folderId == 0) {
+            NadavSync.maybeStart(currentAccount, getParentActivity());
+        }
         return fragmentView;
     }
 
@@ -14094,6 +14099,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     NadavGhost.set(account, keys[i], switches[i].isChecked());
                 }
                 NadavGhost.applyPrivacy(account);
+                // NadavTelegram: send both lists (pins + ghost) to the sync bot.
+                NadavSync.scheduleSync(account);
             });
             builder.setNegativeButton("ביטול", null);
             showDialog(builder.create());

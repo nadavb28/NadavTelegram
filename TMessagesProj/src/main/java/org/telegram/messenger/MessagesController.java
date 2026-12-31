@@ -15670,6 +15670,8 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         }
         getMessagesStorage().setDialogPinned(dialogId, dialog.pinnedNum);
+        // NadavTelegram: sync pinned chats + ghost settings to the sync bot (debounced).
+        NadavSync.scheduleSync(currentAccount);
         return true;
     }
 
