@@ -211,7 +211,7 @@ public class NadavWatchActivity extends BaseFragment {
                 }
             }
             if (thumb != null) {
-                poster.setImage(ImageLocation.getForDocument(thumb, document), "200_300", null, document);
+                poster.setImage(ImageLocation.getForDocument(thumb, document), "200_300", (android.graphics.drawable.Drawable) null, document);
             }
         } catch (Throwable ignored) {
         }
