@@ -20,6 +20,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NadavWatch;
@@ -121,15 +123,15 @@ public class NadavWatchActivity extends BaseFragment {
         for (String[] row : NadavWatch.SERIES_CHANNELS) {
             SeriesItem item = new SeriesItem();
             item.name = row[0];
-            item.dialogId = Long.parseLong(row[1]);
+            item.dialogId = NadavWatch.internalDialogId(Long.parseLong(row[1]));
             item.movie = false;
             out.add(item);
         }
         for (long id : NadavWatch.MOVIE_CHANNELS) {
             SeriesItem item = new SeriesItem();
-            TLGen_Chat chat = getMessagesController().getChat(-id);
+            item.dialogId = NadavWatch.internalDialogId(id);
+            TLGen_Chat chat = getMessagesController().getChat(-item.dialogId);
             item.name = chat != null && chat.title != null ? chat.title : "סרט";
-            item.dialogId = id;
             item.movie = true;
             out.add(item);
         }
@@ -138,10 +140,80 @@ public class NadavWatchActivity extends BaseFragment {
 
     private boolean isJoined(long dialogId) {
         try {
-            return getMessagesController().dialogs_dict.get(dialogId) != null
-                    || getMessagesController().getChat(-dialogId) != null;
+            if (getMessagesController().dialogs_dict.get(dialogId) != null) {
+                return true;
+            }
+            TLGen_Chat chat = getMessagesController().getChat(-dialogId);
+            return chat != null && !ChatObject.isNotInChat(chat);
         } catch (Throwable e) {
             return false;
+        }
+    }
+
+    // Poster thumbnails from episode videos (channels have no photo).
+    private static final Map<Long, TLRPC.Document> posterCache = new HashMap<>();
+    private static final Set<Long> posterLoading = new HashSet<>();
+
+    private void loadPoster(SeriesItem item, BackupImageView poster) {
+        TLRPC.Document cached = posterCache.get(item.dialogId);
+        if (cached != null) {
+            setPosterImage(poster, cached);
+            return;
+        }
+        if (!posterLoading.add(item.dialogId)) {
+            return;
+        }
+        TLMethod_messages_getHistory req = new TLMethod_messages_getHistory();
+        req.peer = getMessagesController().getInputPeer(item.dialogId);
+        req.limit = 30;
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
+            posterLoading.remove(item.dialogId);
+            if (error != null || response == null) {
+                return;
+            }
+            TLGen_messages_Messages res = (TLGen_messages_Messages) response;
+            if (res.chats != null && !res.chats.isEmpty()) {
+                getMessagesController().putChats(res.chats, false);
+            }
+            TLRPC.Document best = null;
+            int bestKey = Integer.MAX_VALUE;
+            for (TLRPC.Message message : res.messages) {
+                if (message == null || message.media == null || message.media.document == null
+                        || message.media.document.thumbs == null || message.media.document.thumbs.isEmpty()) {
+                    continue;
+                }
+                int key = Integer.MAX_VALUE - 1;
+                if (message.message != null) {
+                    Matcher m = EPISODE_PATTERN.matcher(message.message);
+                    if (m.find()) {
+                        key = Integer.parseInt(m.group(1)) * 10000 + Integer.parseInt(m.group(2));
+                    }
+                }
+                if (key < bestKey) {
+                    bestKey = key;
+                    best = message.media.document;
+                }
+            }
+            if (best != null) {
+                posterCache.put(item.dialogId, best);
+                final TLRPC.Document doc = best;
+                AndroidUtilities.runOnUIThread(() -> setPosterImage(poster, doc));
+            }
+        });
+    }
+
+    private void setPosterImage(BackupImageView poster, TLRPC.Document document) {
+        try {
+            TLRPC.PhotoSize thumb = null;
+            for (TLRPC.PhotoSize size : document.thumbs) {
+                if (thumb == null || size.w * size.h > thumb.w * thumb.h) {
+                    thumb = size;
+                }
+            }
+            if (thumb != null) {
+                poster.setImage(ImageLocation.getForDocument(thumb, document), "200_300", null, document);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -268,6 +340,7 @@ public class NadavWatchActivity extends BaseFragment {
             if (chat != null) {
                 poster.setForUserOrChat(chat, new AvatarDrawable(chat));
             }
+            loadPoster(item, poster);
             posterFrame.addView(poster, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             card.addView(posterFrame, new LinearLayout.LayoutParams(cardWidth - dp(10), (int) ((cardWidth - dp(10)) * 1.45f)));
@@ -330,20 +403,21 @@ public class NadavWatchActivity extends BaseFragment {
         detailContainer.addView(header);
 
         TextView status = new TextView(context);
-        status.setText(isJoined(item.dialogId) ? "טוען פרקים…" : "עדיין לא הצטרפתם לערוץ הזה — הפרקים יופיעו אחרי הצטרפות לקהילה");
+        status.setText("טוען פרקים…");
         status.setTextColor(0xFFAAAAbb);
         status.setTextSize(16);
         status.setPadding(dp(16), dp(12), dp(16), dp(12));
         detailContainer.addView(status);
 
-        if (isJoined(item.dialogId)) {
-            loadEpisodes(context, item, status);
-        }
+        // Membership may simply be unloaded locally; let the server decide
+        // and only show the join message if loading actually fails.
+        loadEpisodes(context, item, status);
     }
 
     private void loadEpisodes(Context context, SeriesItem item, TextView status) {
         List<TLRPC.Message> collected = new ArrayList<>();
-        loadHistoryPage(item, 0, collected, () -> {
+        boolean[] failed = {false};
+        loadHistoryPage(item, 0, collected, failed, () -> {
             Map<String, Episode> byKey = new LinkedHashMap<>();
             String synopsis = null;
             String year = null;
@@ -379,21 +453,31 @@ public class NadavWatchActivity extends BaseFragment {
                     : Integer.compare(a.episode, b.episode));
             final String finalSynopsis = synopsis;
             final String finalYear = year;
-            AndroidUtilities.runOnUIThread(() -> buildDetail(context, item, episodes, finalSynopsis, finalYear, status));
+            AndroidUtilities.runOnUIThread(() -> {
+                if (episodes.isEmpty() && failed[0] && !isJoined(item.dialogId)) {
+                    status.setText("עדיין לא הצטרפתם לערוץ הזה — הפרקים יופיעו אחרי הצטרפות לקהילה");
+                } else {
+                    buildDetail(context, item, episodes, finalSynopsis, finalYear, status);
+                }
+            });
         });
     }
 
-    private void loadHistoryPage(SeriesItem item, int offsetId, List<TLRPC.Message> collected, Runnable done) {
+    private void loadHistoryPage(SeriesItem item, int offsetId, List<TLRPC.Message> collected, boolean[] failed, Runnable done) {
         TLMethod_messages_getHistory req = new TLMethod_messages_getHistory();
         req.peer = getMessagesController().getInputPeer(item.dialogId);
         req.offset_id = offsetId;
         req.limit = 100;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (error != null || response == null) {
+                failed[0] = true;
                 done.run();
                 return;
             }
             TLGen_messages_Messages res = (TLGen_messages_Messages) response;
+            if (res.chats != null && !res.chats.isEmpty()) {
+                getMessagesController().putChats(res.chats, false);
+            }
             if (res.messages.isEmpty()) {
                 done.run();
                 return;
@@ -403,7 +487,7 @@ public class NadavWatchActivity extends BaseFragment {
             if (res.messages.size() < 100 || collected.size() >= 3000) {
                 done.run();
             } else {
-                loadHistoryPage(item, lastId, collected, done);
+                loadHistoryPage(item, lastId, collected, failed, done);
             }
         });
     }

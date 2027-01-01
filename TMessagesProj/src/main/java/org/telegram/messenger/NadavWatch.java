@@ -68,7 +68,20 @@ public final class NadavWatch {
         {"פרסי ג׳קסון והאולימפיים", "-1006065174202"}
     };
 
-    /** Movie channels (dialog ids). None yet. */
+    /**
+     * Embedded ids are Bot-API style (-100<channelId>). Telegram Android
+     * internal dialog id for a channel is -<channelId>, and getChat() takes
+     * the positive channelId. Convert once, here, so every caller agrees.
+     */
+    public static long internalDialogId(long botApiId) {
+        long abs = Math.abs(botApiId);
+        if (abs > 1000000000000L) {
+            return -(abs - 1000000000000L);
+        }
+        return botApiId;
+    }
+
+    /** Movie channels (Bot-API dialog ids). None yet. */
     public static final long[] MOVIE_CHANNELS = new long[0];
 
     private static final String KEY_OPT_IN_ASKED = "nadav_watch_optin_asked";
@@ -88,12 +101,12 @@ public final class NadavWatch {
             return true;
         }
         for (String[] row : SERIES_CHANNELS) {
-            if (Long.parseLong(row[1]) == dialogId) {
+            if (internalDialogId(Long.parseLong(row[1])) == dialogId) {
                 return true;
             }
         }
         for (long id : MOVIE_CHANNELS) {
-            if (id == dialogId) {
+            if (internalDialogId(id) == dialogId) {
                 return true;
             }
         }
