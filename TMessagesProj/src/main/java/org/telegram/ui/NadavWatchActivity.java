@@ -377,7 +377,9 @@ public class NadavWatchActivity extends BaseFragment {
             Collections.sort(episodes, (a, b) -> a.season != b.season
                     ? Integer.compare(a.season, b.season)
                     : Integer.compare(a.episode, b.episode));
-            AndroidUtilities.runOnUIThread(() -> buildDetail(context, item, episodes, synopsis, year, status));
+            final String finalSynopsis = synopsis;
+            final String finalYear = year;
+            AndroidUtilities.runOnUIThread(() -> buildDetail(context, item, episodes, finalSynopsis, finalYear, status));
         });
     }
 
